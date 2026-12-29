@@ -696,6 +696,12 @@ table.data tbody tr.row-total td.sticky-col { background: var(--glass-2); }
 
 /* Drill-down detail table + expandable breakdown rows */
 .detail-table tbody tr.d-main:hover { background: color-mix(in srgb, var(--brand) 8%, transparent); }
+/* Click-to-edit loop: an entry row opens that client · dept · month in Update */
+.detail-table tbody tr.d-main.d-editable { cursor: pointer; }
+.detail-table tbody tr.d-main.d-editable:hover { background: color-mix(in srgb, var(--brand) 14%, transparent); }
+.detail-table tbody tr.d-main.d-editable:hover td.sticky-col { background: color-mix(in srgb, var(--brand) 14%, var(--glass-solid)); }
+.d-edit-hint { margin-left: 10px; font-size: 11px; font-weight: 700; color: var(--brand); opacity: 0; transition: opacity .12s ease; white-space: nowrap; }
+.detail-table tbody tr.d-main.d-editable:hover .d-edit-hint { opacity: .9; }
 .d-exp { border: 1px solid var(--line-strong); background: var(--glass-2); color: var(--muted); width: 20px; height: 20px; border-radius: 6px; cursor: pointer; font-size: 11px; line-height: 1; margin-right: 6px; vertical-align: middle; }
 .d-exp:hover { border-color: var(--brand); color: var(--brand); }
 .detail-table tr.d-sub > td { background: var(--glass-2); padding: 4px 16px 14px; }

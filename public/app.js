@@ -13,6 +13,10 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': 
 
 const inr = (n) => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');
 const pct = (n) => (Number(n) * 100).toFixed(1) + '%';
+// Actual gross-margin %: shown red when it's a negative margin (a loss), normal
+// otherwise (user, 2026-12-29). Used for every ACTUAL margin figure across the reports;
+// planned margins keep the default colour.
+const gmActual = (n) => (Number(n) < 0) ? `<span style="color:var(--red)">${pct(n)}</span>` : pct(n);
 
 // Friendly labels for the internal delivery departments (wing name → label) used in the
 // internal-outsourcing picker and the Outsourcing report (user, 2026-09-18).
@@ -1496,7 +1500,7 @@ function renderPlanActual() {
     const vtxt = asPct ? (vr > 0 ? '+' : '') + (vr * 100).toFixed(1) + '%' : (vr > 0 ? '+' : '') + inr(vr);
     return `<div class="cmp-kpi">
       <div class="label">${label}</div>
-      <div class="cmp-two"><span class="plan">Plan ${asPct ? pct(plan) : inr(plan)}</span><span class="act">Actual ${asPct ? pct(actual) : inr(actual)}</span></div>
+      <div class="cmp-two"><span class="plan">Plan ${asPct ? pct(plan) : inr(plan)}</span><span class="act">Actual ${asPct ? gmActual(actual) : inr(actual)}</span></div>
       <div class="cmp-var ${cls}">${vtxt}</div>
     </div>`;
   };
@@ -1520,7 +1524,7 @@ function renderPlanActual() {
     const on = sel.includes(r.month);
     html += `<tr ${rowLink('month', r.month, on ? 'row-sel' : '')}><td class="l">${r.month}</td>` +
       `<td>${inr(r.planRevenue)}</td><td>${inr(r.actualRevenue)}</td>${varCell(r.revVariance)}` +
-      `<td>${pct(r.planGM)}</td><td>${pct(r.actualGM)}</td>${varCell(r.gmVariance, true)}${wcCells(r)}</tr>`;
+      `<td>${pct(r.planGM)}</td><td>${gmActual(r.actualGM)}</td>${varCell(r.gmVariance, true)}${wcCells(r)}</tr>`;
   });
   if (active.length) {
     const label = sel.length ? `Selected (${sel.length})` : 'Full year';
@@ -1529,7 +1533,7 @@ function renderPlanActual() {
     chosen.forEach((r) => { chosenWc.planWc += Number(r.planWc) || 0; chosenWc.actualWc += Number(r.actualWc) || 0; });
     html += `<tr class="row-total"><td class="l"><b>${label}</b></td>` +
       `<td>${inr(tot.planRevenue)}</td><td>${inr(tot.actualRevenue)}</td>${varCell(tot.revVariance)}` +
-      `<td>${pct(tot.planGM)}</td><td>${pct(tot.actualGM)}</td>${varCell(tot.gmVariance, true)}${wcCells(chosenWc)}</tr>`;
+      `<td>${pct(tot.planGM)}</td><td>${gmActual(tot.actualGM)}</td>${varCell(tot.gmVariance, true)}${wcCells(chosenWc)}</tr>`;
   }
   $('#cmpTable').innerHTML = html + '</tbody>';
   wireRowLinks($('#cmpTable'));
@@ -1561,7 +1565,7 @@ function renderClientCompare() {
     html += `<tr ${rowLink('client', r.name)}><td class="l">${esc(r.name)}</td>` +
       `<td>${inr(r.planRevenue)}</td><td>${inr(r.actualRevenue)}</td>${varCell(r.revVariance)}` +
       `${costCell(r.planCost)}${costCell(r.actualCost)}` +
-      `<td>${pct(r.planGM)}</td><td>${pct(r.actualGM)}</td>${varCell(r.gmVariance, true)}${wcCells(r)}</tr>`;
+      `<td>${pct(r.planGM)}</td><td>${gmActual(r.actualGM)}</td>${varCell(r.gmVariance, true)}${wcCells(r)}</tr>`;
   });
   if (rows.length) {
     const pGM = t.planRevenue ? t.planGP / t.planRevenue : 0;
@@ -1569,7 +1573,7 @@ function renderClientCompare() {
     html += `<tr class="row-total"><td class="l"><b>Total</b></td>` +
       `<td>${inr(t.planRevenue)}</td><td>${inr(t.actualRevenue)}</td>${varCell(t.actualRevenue - t.planRevenue)}` +
       `${costCell(t.planCost)}${costCell(t.actualCost)}` +
-      `<td>${pct(pGM)}</td><td>${pct(aGM)}</td>${varCell(aGM - pGM, true)}${wcCells(t)}</tr>`;
+      `<td>${pct(pGM)}</td><td>${gmActual(aGM)}</td>${varCell(aGM - pGM, true)}${wcCells(t)}</tr>`;
   }
   $('#clientCmpTable').innerHTML = html + '</tbody>';
   wireRowLinks($('#clientCmpTable'));
@@ -1903,7 +1907,7 @@ function renderKpis(y) {
   $('#dashKpis').innerHTML =
     kpi('YTD Revenue', inr(y.revenue), '≈ ' + usd(y.revenue)) +
     kpi('YTD Cost', costSpan(y.totalCost), '≈ −' + usd(y.totalCost)) +
-    kpi('Margin', pct(y.gm)) +
+    kpi('Margin', gmActual(y.gm)) +
     kpi('Active accounts', y.activeAccounts) +
     kpi('✅ / ⚠️ / 🔴', `${y.healthy} / ${y.review} / ${y.atrisk}`);
 }
@@ -1917,11 +1921,11 @@ function renderMonthly(rows) {
   const t = { revenue: 0, manpower: 0, outsourcing: 0, toolShare: 0, totalCost: 0, grossProfit: 0 };
   rows.forEach((r) => {
     Object.keys(t).forEach((k) => (t[k] += Number(r[k]) || 0));
-    html += `<tr ${rowLink('month', r.month)}><td class="l">${r.month}</td><td>${inrUsd(r.revenue)}</td>${costCell(r.manpower)}${costCell(r.outsourcing)}${costCell(r.toolShare)}${costCell(r.totalCost)}<td>${pct(r.gm)}</td><td>${r.activeAccounts}</td><td>${r.healthy}</td><td>${r.review}</td><td>${r.atrisk}</td></tr>`;
+    html += `<tr ${rowLink('month', r.month)}><td class="l">${r.month}</td><td>${inrUsd(r.revenue)}</td>${costCell(r.manpower)}${costCell(r.outsourcing)}${costCell(r.toolShare)}${costCell(r.totalCost)}<td>${gmActual(r.gm)}</td><td>${r.activeAccounts}</td><td>${r.healthy}</td><td>${r.review}</td><td>${r.atrisk}</td></tr>`;
   });
   if (rows.length) {
     const tgm = t.revenue ? t.grossProfit / t.revenue : 0;
-    html += `<tr class="row-total"><td class="l"><b>Total</b></td><td>${inrUsd(t.revenue)}</td>${costCell(t.manpower)}${costCell(t.outsourcing)}${costCell(t.toolShare)}${costCell(t.totalCost)}<td>${pct(tgm)}</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>`;
+    html += `<tr class="row-total"><td class="l"><b>Total</b></td><td>${inrUsd(t.revenue)}</td>${costCell(t.manpower)}${costCell(t.outsourcing)}${costCell(t.toolShare)}${costCell(t.totalCost)}<td>${gmActual(tgm)}</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>`;
   }
   $('#monthlyTable').innerHTML = html + '</tbody>';
   wireRowLinks($('#monthlyTable'));
@@ -1933,11 +1937,11 @@ function renderWings(rows) {
   const t = { revenue: 0, totalCost: 0, grossProfit: 0 };
   rows.forEach((r) => {
     Object.keys(t).forEach((k) => (t[k] += Number(r[k]) || 0));
-    html += `<tr><td class="l">${r.wing}</td><td>${inrUsd(r.revenue)}</td>${costCell(r.totalCost)}<td>${pct(r.gm)}</td><td>${statusPill(r.status)}</td></tr>`;
+    html += `<tr><td class="l">${r.wing}</td><td>${inrUsd(r.revenue)}</td>${costCell(r.totalCost)}<td>${gmActual(r.gm)}</td><td>${statusPill(r.status)}</td></tr>`;
   });
   if (rows.length) {
     const tgm = t.revenue ? t.grossProfit / t.revenue : 0;
-    html += `<tr class="row-total"><td class="l"><b>Total</b></td><td>${inrUsd(t.revenue)}</td>${costCell(t.totalCost)}<td>${pct(tgm)}</td><td></td></tr>`;
+    html += `<tr class="row-total"><td class="l"><b>Total</b></td><td>${inrUsd(t.revenue)}</td>${costCell(t.totalCost)}<td>${gmActual(tgm)}</td><td></td></tr>`;
   }
   $('#wingTable').innerHTML = html + '</tbody>';
 }
@@ -1971,11 +1975,11 @@ function renderRanking() {
   rows.forEach((r, i) => {
     Object.keys(t).forEach((k) => (t[k] += Number(r[k]) || 0));
     const vClass = r.variance >= 0 ? 'style="color:var(--green)"' : 'style="color:var(--red)"';
-    html += `<tr ${rowLink('client', r.name)}><td class="l">${i + 1}</td><td class="l">${esc(r.name)}</td><td class="l">${esc(r.wing) || '—'}</td><td>${inrUsd(r.revenue)}</td>${costCell(r.totalCost)}<td>${pct(r.gm)}</td><td>${pct(r.budgetGM)}</td><td ${vClass}>${(r.variance * 100).toFixed(1)}%</td><td>${statusPill(r.status)}</td></tr>`;
+    html += `<tr ${rowLink('client', r.name)}><td class="l">${i + 1}</td><td class="l">${esc(r.name)}</td><td class="l">${esc(r.wing) || '—'}</td><td>${inrUsd(r.revenue)}</td>${costCell(r.totalCost)}<td>${gmActual(r.gm)}</td><td>${pct(r.budgetGM)}</td><td ${vClass}>${(r.variance * 100).toFixed(1)}%</td><td>${statusPill(r.status)}</td></tr>`;
   });
   if (rows.length) {
     const tgm = t.revenue ? t.grossProfit / t.revenue : 0;
-    html += `<tr class="row-total"><td class="l"></td><td class="l"><b>Total</b></td><td class="l"></td><td>${inrUsd(t.revenue)}</td>${costCell(t.totalCost)}<td>${pct(tgm)}</td><td>—</td><td>—</td><td></td></tr>`;
+    html += `<tr class="row-total"><td class="l"></td><td class="l"><b>Total</b></td><td class="l"></td><td>${inrUsd(t.revenue)}</td>${costCell(t.totalCost)}<td>${gmActual(tgm)}</td><td>—</td><td>—</td><td></td></tr>`;
   }
   $('#rankTable').innerHTML = html + '</tbody>';
   wireRowLinks($('#rankTable'));
@@ -2023,7 +2027,7 @@ function renderDetail(d) {
     const vtxt = asPct ? (vr > 0 ? '+' : '') + (vr * 100).toFixed(1) + '%' : (vr > 0 ? '+' : '') + inr(vr);
     return `<div class="cmp-kpi">
       <div class="label">${label}</div>
-      <div class="cmp-two"><span class="plan">Plan ${fmt(plan)}</span><span class="act">Actual ${fmt(actual)}</span></div>
+      <div class="cmp-two"><span class="plan">Plan ${fmt(plan)}</span><span class="act">Actual ${asPct ? gmActual(actual) : fmt(actual)}</span></div>
       <div class="cmp-var ${cls}">${vtxt}</div>
     </div>`;
   };
@@ -2059,28 +2063,55 @@ function renderDetail(d) {
   const wcCells = (it) => hasContent
     ? `<td>${it.wing === 'Content Creation' ? (Number(it.wcPlanned) || 0).toLocaleString('en-IN') : '—'}</td><td>${it.wing === 'Content Creation' ? (Number(it.wcDelivered) || 0).toLocaleString('en-IN') : '—'}</td>`
     : '';
+  // Can this login edit? Read-only roles (e.g. Admin) can still drill down but the
+  // Update screen is hidden for them, so the click-to-edit loop is offered only when
+  // they can actually edit (user, 2026-12-29).
+  const canEdit = !(state.roleInfo && state.roleInfo.readOnly);
   d.items.forEach((it, idx) => {
     const first = d.type === 'client' ? `${esc(it.month)} · ${esc(it.wing || '—')}` : `${esc(it.name)} · ${esc(it.wing || '—')}`;
     const pp = it.plan || {}, aa = it.actual || {};
-    html += `<tr class="d-main"><td class="l sticky-col"><button type="button" class="d-exp" data-idx="${idx}" title="Show resources, outsourcing & notes">▸</button> ${first}</td>` +
+    const editAttrs = canEdit
+      ? ` d-editable" data-eidx="${idx}" title="Click to open ${esc(it.name)} · ${esc(it.wing || '—')} · ${esc(it.month)} in Update`
+      : '"';
+    const editHint = canEdit ? ' <span class="d-edit-hint" aria-hidden="true">✏️ edit</span>' : '';
+    html += `<tr class="d-main${editAttrs}><td class="l sticky-col"><button type="button" class="d-exp" data-idx="${idx}" title="Show resources, outsourcing & notes">▸</button> ${first}${editHint}</td>` +
       `<td>${inr(pp.revenue)}</td><td>${inr(aa.revenue)}</td>` +
       `${costCell(pp.totalCost)}${costCell(aa.totalCost)}` +
-      `<td>${pct(pp.gm)}</td><td>${pct(aa.gm)}</td>${wcCells(it)}</tr>`;
+      `<td>${pct(pp.gm)}</td><td>${gmActual(aa.gm)}</td>${wcCells(it)}</tr>`;
     html += `<tr class="d-sub hidden" data-sub="${idx}"><td colspan="${cols}" class="l">${detailSub(it)}</td></tr>`;
   });
   html += `<tr class="row-total"><td class="l sticky-col"><b>Total</b></td>` +
     `<td>${inr(p.revenue)}</td><td>${inr(a.revenue)}</td>` +
     `${costCell(p.totalCost)}${costCell(a.totalCost)}` +
-    `<td>${pct(p.gm)}</td><td>${pct(a.gm)}</td>` +
+    `<td>${pct(p.gm)}</td><td>${gmActual(a.gm)}</td>` +
     `${hasContent ? `<td>${wcPlanTotal.toLocaleString('en-IN')}</td><td>${wcActTotal.toLocaleString('en-IN')}</td>` : ''}</tr>`;
 
   host.innerHTML = totals + `<div class="table-scroll glass" style="margin-top:16px"><table class="data detail-table">${html}</tbody></table></div>`;
-  $$('.d-exp', host).forEach((b) => (b.onclick = () => {
+  $$('.d-exp', host).forEach((b) => (b.onclick = (ev) => {
+    ev.stopPropagation(); // the ▸ toggle must not trigger the row's click-to-edit
     const sub = host.querySelector(`tr[data-sub="${b.dataset.idx}"]`);
     if (!sub) return;
     const open = sub.classList.toggle('hidden') === false;
     b.textContent = open ? '▾' : '▸';
   }));
+  // Close the drill-down loop (user, 2026-12-29): clicking an entry row jumps straight to
+  // the Update screen for that exact client · department · month, so any figure behind
+  // any report can be edited from wherever you drilled in from.
+  $$('tr.d-editable', host).forEach((tr) => (tr.onclick = () => {
+    editEntryFromDetail(d.items[Number(tr.dataset.eidx)]);
+  }));
+}
+
+// Jump from a drill-down row to the Update screen for that client · department · month.
+// Reuses reopenSaved, which rebuilds the entry header and loads the entry. Defaults to the
+// Actual view — the figure you clicked. Works in the detail tab because it is a full app.
+function editEntryFromDetail(it) {
+  if (!it) return;
+  if (state.roleInfo && state.roleInfo.readOnly) {
+    toast('This login is read-only — editing is disabled.');
+    return;
+  }
+  reopenSaved({ name: it.name, accountId: it.accountId, wing: it.wing, month: it.month, mode: 'actual' });
 }
 
 // The plan-vs-actual breakdown (resources / outsourcing / notes) shown under an
