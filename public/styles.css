@@ -814,6 +814,14 @@ table.data tbody tr.dept-head td.sticky-col { background: var(--glass-2); }
   background: var(--surface, var(--glass-2)); border: 1px solid var(--line-strong);
   border-radius: 12px; box-shadow: 0 12px 30px rgba(0,0,0,.28); display: flex; flex-direction: column; gap: 2px;
 }
+.dept-all-btn {
+  text-align: left; width: 100%; padding: 7px 10px; border-radius: 8px;
+  border: 1px solid var(--line-strong); background: var(--glass-2); color: var(--text);
+  font-size: 13px; font-weight: 700; cursor: pointer; white-space: nowrap;
+  margin-bottom: 4px;
+}
+.dept-all-btn:hover { border-color: var(--brand); }
+.dept-all-btn.active { background: color-mix(in srgb, var(--brand) 20%, transparent); border-color: var(--brand); color: var(--brand); }
 .dept-opt {
   display: flex; align-items: center; gap: 9px; padding: 7px 10px; border-radius: 8px;
   font-size: 13px; font-weight: 600; color: var(--text); cursor: pointer; white-space: nowrap;
@@ -928,15 +936,15 @@ table.data thead th { letter-spacing: .4px; }
    .no-sort (e.g. the grouped resources-by-department view)
    opt out and show no affordance.
    ============================================================ */
-#view-dashboard table.data thead th { cursor: pointer; user-select: none; position: relative; }
-#view-dashboard table.data thead th:hover { color: var(--text); }
-#view-dashboard table.data thead th::after {
+table.data thead th { cursor: pointer; user-select: none; position: relative; }
+table.data thead th:hover { color: var(--text); }
+table.data thead th::after {
   content: '↕'; margin-left: 6px; font-size: 10px; opacity: .3; font-weight: 400;
 }
-#view-dashboard table.data thead th.sort-asc::after { content: '↑'; opacity: 1; color: var(--brand); }
-#view-dashboard table.data thead th.sort-desc::after { content: '↓'; opacity: 1; color: var(--brand); }
-#view-dashboard table.data.no-sort thead th { cursor: default; }
-#view-dashboard table.data.no-sort thead th::after { content: ''; margin-left: 0; }
+table.data thead th.sort-asc::after { content: '↑'; opacity: 1; color: var(--brand); }
+table.data thead th.sort-desc::after { content: '↓'; opacity: 1; color: var(--brand); }
+table.data.no-sort thead th { cursor: default; }
+table.data.no-sort thead th::after { content: ''; margin-left: 0; }
 
 /* ============================================================
    Resource department chips + allocation rule (user 2026-10-27)

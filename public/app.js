@@ -143,7 +143,9 @@ function addPasswordEyes(root) {
     return isNaN(n) ? null : n;
   };
   document.addEventListener('click', (e) => {
-    const th = e.target.closest('#view-dashboard table.data thead th');
+    // Sorting is offered on every report table, on every page/sheet (user, 2026-12-29);
+    // tables that must not be flat-sorted opt out with .no-sort or a .dept-head group.
+    const th = e.target.closest('table.data thead th');
     if (!th) return;
     const table = th.closest('table.data');
     if (!table || table.classList.contains('no-sort')) return;
@@ -190,10 +192,25 @@ function addPasswordEyes(root) {
       return dir === 'asc' ? cmp : -cmp;
     });
 
-    // Re-append in order: sorted data, leftover placeholders, then pinned totals.
-    // Moving existing <tr> nodes keeps their row-link click handlers intact.
-    sortable.forEach((r) => tbody.appendChild(r));
-    others.forEach((r) => tbody.appendChild(r));
+    // A non-sortable row that originally followed a data row is its child (e.g. a
+    // drill-down entry's expandable sub-row); it must travel with its parent so the
+    // pairing survives sorting (user, 2026-12-29).
+    const childrenOf = new Map();
+    for (let i = 0; i < rows.length; i++) {
+      if (!sortable.includes(rows[i])) continue;
+      const kids = [];
+      let j = i + 1;
+      while (j < rows.length && others.includes(rows[j])) { kids.push(rows[j]); j++; }
+      if (kids.length) childrenOf.set(rows[i], kids);
+    }
+    // Re-append in order: each sorted data row with its children, leftover placeholders,
+    // then pinned totals. Moving existing <tr> nodes keeps their click handlers intact.
+    const placed = new Set();
+    sortable.forEach((r) => {
+      tbody.appendChild(r); placed.add(r);
+      (childrenOf.get(r) || []).forEach((k) => { tbody.appendChild(k); placed.add(k); });
+    });
+    others.forEach((r) => { if (!placed.has(r)) tbody.appendChild(r); });
     totals.forEach((r) => tbody.appendChild(r));
 
     headerCells.forEach((h) => { h.classList.remove('sort-asc', 'sort-desc'); h.removeAttribute('aria-sort'); });
@@ -325,6 +342,7 @@ function buildDeptSwitcher() {
   host.innerHTML = `
     <button type="button" id="deptSwitchBtn" class="dept-switcher" aria-haspopup="true" aria-expanded="false"></button>
     <div id="deptSwitchMenu" class="dept-menu hidden">
+      <button type="button" id="deptAllBtn" class="dept-all-btn">🏢 All departments</button>
       ${depts.map((d) => `
         <label class="dept-opt"><input type="checkbox" value="${esc(d)}"${state.activeDepts.includes(d) ? ' checked' : ''}/> ${esc(d)}</label>`).join('')}
     </div>`;
@@ -337,10 +355,23 @@ function buildDeptSwitcher() {
     btn.setAttribute('aria-expanded', String(open));
   };
   menu.onclick = (e) => e.stopPropagation();
+  // Explicit "All departments" button (user, 2026-12-29): clears the selection, which is
+  // the full cross-department view. Previously you had to untick every box by hand.
+  const allBtn = $('#deptAllBtn', menu);
+  if (allBtn) allBtn.onclick = () => {
+    if (!(state.activeDepts || []).length) { menu.classList.add('hidden'); return; } // already all
+    $$('input[type=checkbox]', menu).forEach((c) => (c.checked = false));
+    state.activeDepts = [];
+    updateDeptSwitcherLabel();
+    syncDeptSwitcher();
+    menu.classList.add('hidden');
+    onDeptSwitch();
+  };
   $$('input[type=checkbox]', menu).forEach((cb) => {
     cb.onchange = () => {
       state.activeDepts = $$('input[type=checkbox]:checked', menu).map((c) => c.value);
       updateDeptSwitcherLabel();
+      syncDeptSwitcher();
       onDeptSwitch();
     };
   });
@@ -362,6 +393,19 @@ function updateDeptSwitcherLabel() {
     : n === 1 ? `🏢 ${state.activeDepts[0]}`
     : `🏢 ${n} departments`;
   btn.title = n === 0 ? 'Viewing all departments' : `Viewing: ${state.activeDepts.join(', ')}`;
+}
+// Re-point the switcher's checkboxes, the "All departments" highlight and the button
+// label at the current state.activeDepts. Called on every view switch so the master
+// filter always shows the same selection, whatever page you are on (user, 2026-12-29).
+function syncDeptSwitcher() {
+  const menu = $('#deptSwitchMenu');
+  if (menu) {
+    const active = state.activeDepts || [];
+    $$('input[type=checkbox]', menu).forEach((cb) => (cb.checked = active.includes(cb.value)));
+    const allBtn = $('#deptAllBtn', menu);
+    if (allBtn) allBtn.classList.toggle('active', active.length === 0);
+  }
+  updateDeptSwitcherLabel();
 }
 async function onDeptSwitch() {
   try {
@@ -394,6 +438,8 @@ function switchView(view) {
   $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.view === view));
   $$('.view').forEach((v) => v.classList.add('hidden'));
   $('#view-' + view).classList.remove('hidden');
+  syncDeptSwitcher(); // the master department filter reads the same on every page
+
   if (view === 'entry') startEntry();
   if (view === 'dashboard') loadDashboard();
   if (view === 'accounts') renderAccounts();
@@ -1515,14 +1561,14 @@ function renderPlanActual() {
   const wcHead = hasWc ? ['Plan WC', 'Act WC'] : [];
   const head = ['Month', 'Plan Rev', 'Actual Rev', 'Δ Rev', 'Plan Margin', 'Actual Margin', 'Δ Margin'].concat(wcHead);
   const wcCells = (r) => hasWc ? `<td>${(Number(r.planWc) || 0).toLocaleString('en-IN')}</td><td>${(Number(r.actualWc) || 0).toLocaleString('en-IN')}</td>` : '';
-  let html = '<thead><tr>' + head.map((h, i) => `<th class="${i === 0 ? 'l' : ''}">${h}</th>`).join('') + '</tr></thead><tbody>';
+  let html = '<thead><tr>' + head.map((h, i) => `<th class="${i === 0 ? 'l sticky-col' : ''}">${h}</th>`).join('') + '</tr></thead><tbody>';
   const active = rows.filter((r) => r.planRevenue || r.actualRevenue);
   if (!active.length) html += `<tr><td colspan="${head.length}" class="l muted">No entries yet.</td></tr>`;
   const wcTot = { planWc: 0, actualWc: 0 };
   active.forEach((r) => {
     wcTot.planWc += Number(r.planWc) || 0; wcTot.actualWc += Number(r.actualWc) || 0;
     const on = sel.includes(r.month);
-    html += `<tr ${rowLink('month', r.month, on ? 'row-sel' : '')}><td class="l">${r.month}</td>` +
+    html += `<tr ${rowLink('month', r.month, on ? 'row-sel' : '')}><td class="l sticky-col">${r.month}</td>` +
       `<td>${inr(r.planRevenue)}</td><td>${inr(r.actualRevenue)}</td>${varCell(r.revVariance)}` +
       `<td>${pct(r.planGM)}</td><td>${gmActual(r.actualGM)}</td>${varCell(r.gmVariance, true)}${wcCells(r)}</tr>`;
   });
@@ -1531,7 +1577,7 @@ function renderPlanActual() {
     // total word count reflects the selected months (chosen rows)
     const chosenWc = { planWc: 0, actualWc: 0 };
     chosen.forEach((r) => { chosenWc.planWc += Number(r.planWc) || 0; chosenWc.actualWc += Number(r.actualWc) || 0; });
-    html += `<tr class="row-total"><td class="l"><b>${label}</b></td>` +
+    html += `<tr class="row-total"><td class="l sticky-col"><b>${label}</b></td>` +
       `<td>${inr(tot.planRevenue)}</td><td>${inr(tot.actualRevenue)}</td>${varCell(tot.revVariance)}` +
       `<td>${pct(tot.planGM)}</td><td>${gmActual(tot.actualGM)}</td>${varCell(tot.gmVariance, true)}${wcCells(chosenWc)}</tr>`;
   }
@@ -1556,13 +1602,13 @@ function renderClientCompare() {
   const hasWc = (state.clientCmp || []).some((r) => (Number(r.planWc) || 0) || (Number(r.actualWc) || 0));
   const wcHead = hasWc ? ['Plan WC', 'Act WC'] : [];
   const head = ['Client', 'Plan Rev', 'Actual Rev', 'Δ Rev', 'Plan Cost', 'Actual Cost', 'Plan Margin', 'Actual Margin', 'Δ Margin'].concat(wcHead);
-  let html = '<thead><tr>' + head.map((h, i) => `<th class="${i === 0 ? 'l' : ''}">${h}</th>`).join('') + '</tr></thead><tbody>';
+  let html = '<thead><tr>' + head.map((h, i) => `<th class="${i === 0 ? 'l sticky-col' : ''}">${h}</th>`).join('') + '</tr></thead><tbody>';
   if (!rows.length) html += `<tr><td colspan="${head.length}" class="l muted">${(state.clientCmp || []).length ? 'No clients match the filter.' : 'No entries yet.'}</td></tr>`;
   const wcCells = (r) => hasWc ? `<td>${(Number(r.planWc) || 0).toLocaleString('en-IN')}</td><td>${(Number(r.actualWc) || 0).toLocaleString('en-IN')}</td>` : '';
   const t = { planRevenue: 0, actualRevenue: 0, planCost: 0, actualCost: 0, planGP: 0, actualGP: 0, planWc: 0, actualWc: 0 };
   rows.forEach((r) => {
     Object.keys(t).forEach((k) => (t[k] += Number(r[k]) || 0));
-    html += `<tr ${rowLink('client', r.name)}><td class="l">${esc(r.name)}</td>` +
+    html += `<tr ${rowLink('client', r.name)}><td class="l sticky-col">${esc(r.name)}</td>` +
       `<td>${inr(r.planRevenue)}</td><td>${inr(r.actualRevenue)}</td>${varCell(r.revVariance)}` +
       `${costCell(r.planCost)}${costCell(r.actualCost)}` +
       `<td>${pct(r.planGM)}</td><td>${gmActual(r.actualGM)}</td>${varCell(r.gmVariance, true)}${wcCells(r)}</tr>`;
@@ -1570,7 +1616,7 @@ function renderClientCompare() {
   if (rows.length) {
     const pGM = t.planRevenue ? t.planGP / t.planRevenue : 0;
     const aGM = t.actualRevenue ? t.actualGP / t.actualRevenue : 0;
-    html += `<tr class="row-total"><td class="l"><b>Total</b></td>` +
+    html += `<tr class="row-total"><td class="l sticky-col"><b>Total</b></td>` +
       `<td>${inr(t.planRevenue)}</td><td>${inr(t.actualRevenue)}</td>${varCell(t.actualRevenue - t.planRevenue)}` +
       `${costCell(t.planCost)}${costCell(t.actualCost)}` +
       `<td>${pct(pGM)}</td><td>${gmActual(aGM)}</td>${varCell(aGM - pGM, true)}${wcCells(t)}</tr>`;
@@ -2251,7 +2297,9 @@ function renderTools() {
     }));
   }
 
-  renderToolsCumulative(all);
+  // Keep the side summary in step with the table: when a search/department filter is
+  // applied, the spend summary reflects the same filtered tools (user, 2026-12-29).
+  renderToolsCumulative(tools);
 }
 
 // #15 — open the tool editor pre-filled with a copy of an existing tool (saved as new).
