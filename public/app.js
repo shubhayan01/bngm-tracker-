@@ -2071,7 +2071,7 @@ function renderDetail(d) {
     const first = d.type === 'client' ? `${esc(it.month)} · ${esc(it.wing || '—')}` : `${esc(it.name)} · ${esc(it.wing || '—')}`;
     const pp = it.plan || {}, aa = it.actual || {};
     const editAttrs = canEdit
-      ? ` d-editable" data-eidx="${idx}" title="Click to open ${esc(it.name)} · ${esc(it.wing || '—')} · ${esc(it.month)} in Update`
+      ? ` d-editable" data-eidx="${idx}" title="Click to open ${esc(it.name)} · ${esc(it.wing || '—')} · ${esc(it.month)} in Update"`
       : '"';
     const editHint = canEdit ? ' <span class="d-edit-hint" aria-hidden="true">✏️ edit</span>' : '';
     html += `<tr class="d-main${editAttrs}><td class="l sticky-col"><button type="button" class="d-exp" data-idx="${idx}" title="Show resources, outsourcing & notes">▸</button> ${first}${editHint}</td>` +
