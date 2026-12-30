@@ -151,9 +151,12 @@
         <!-- Month filter — applies to EVERY report below; multi-select. -->
         <div class="report-monthbar glass">
           <span class="rmb-label">📅 Months</span>
+          <label class="rmb-year"><span>Year</span>
+            <select id="dashYear"><option value="">All years</option></select>
+          </label>
           <div id="dashMonths" class="month-pick"></div>
           <span id="dashMonthsLabel" class="muted small"></span>
-          <button id="dashMonthsAll" class="btn btn-ghost btn-sm">All months</button>
+          <button id="dashMonthsAll" class="btn btn-sm">✓ Tick all</button>
         </div>
 
         <!-- Overview -->
@@ -255,9 +258,28 @@
             <button id="addToolBtn" class="btn btn-primary hidden">+ New tool</button>
           </div>
         </div>
-        <p class="muted section-note">Each tool, its monthly cost, when it started, whether it's active, and how much it has cost so far. Stopping a tool keeps its history.</p>
+        <p class="muted section-note">Each tool, its monthly cost, when it started, whether it's active, and how much it has cost so far. Active tools sit on top, stopped ones drop to the bottom. Stopping a tool keeps its history.</p>
+        <div class="tools-filterbar glass">
+          <div class="seg" id="toolStatusFilter" title="Show all tools, only active, or only stopped">
+            <button type="button" class="active" data-st="all">All</button>
+            <button type="button" data-st="active">Active</button>
+            <button type="button" data-st="stopped">Switched off</button>
+          </div>
+          <label class="tf-field"><span>Department</span>
+            <select id="toolDeptFilter"><option value="">All departments</option></select>
+          </label>
+          <label class="tf-field"><span>Sort by</span>
+            <select id="toolSortSel">
+              <option value="default">Default</option>
+              <option value="costDesc">Max cost first</option>
+              <option value="costAsc">Least cost first</option>
+            </select>
+          </label>
+          <span class="tf-spacer"></span>
+          <span class="tf-hint muted small">↕ Drag the sheet's bottom edge to resize.</span>
+        </div>
         <div class="tools-layout">
-          <div class="table-scroll glass"><table id="toolsTable" class="data"></table></div>
+          <div id="toolsTableWrap" class="table-scroll glass tools-sheet"><table id="toolsTable" class="data"></table></div>
           <aside id="toolsCumulative" class="cum-panel glass"></aside>
         </div>
       </section>

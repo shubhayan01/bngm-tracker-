@@ -113,6 +113,30 @@ const MONTHS3 = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 
 // its provider (user, 2026-09-18). Values are the wing names so the report can credit
 // the provider department directly; the UI shows friendly labels.
 const INTERNAL_PROVIDERS = ['Content Creation', 'Web Dev', 'SEO', 'Performance Mktg', 'SMM', 'Guest Posting'];
+
+// Common (shared) tool cost split (user, 2026-12-30). A common tool now carries a single
+// total monthly cost; it is apportioned across the delivery departments by this FIXED
+// share instead of a hand-typed per-department split. The shares sum to 100%.
+const COMMON_SPLIT = [
+  ['Content Creation', 0.33],
+  ['SEO', 0.33],
+  ['SMM', 0.14],
+  ['Web Dev', 0.10],
+  ['Performance Mktg', 0.05],
+  ['Guest Posting', 0.05],
+];
+// Derive the { department: cost } map for a common tool from its total monthly cost,
+// using the fixed split above. Kept to 2 decimals so downstream maths stays stable.
+function splitCommonCost(total) {
+  const t = Math.max(0, compute.num(total));
+  const out = {};
+  if (t <= 0) return out;
+  for (const [dept, pct] of COMMON_SPLIT) {
+    const v = Math.round(t * pct * 100) / 100;
+    if (v > 0) out[dept] = v;
+  }
+  return out;
+}
 function monthOrder(key) {
   const m = /^([A-Za-z]{3})-(\d{2})$/.exec(String(key || ''));
   if (!m) return Infinity;
@@ -456,22 +480,22 @@ function cleanTool(b, base = {}) {
   // #15 — quantity (e.g. 3 Claude Pro seats). Non-common monthly cost = cost × qty.
   const quantity = Math.max(1, Math.round(compute.num(
     b.quantity != null ? b.quantity : (base.quantity != null ? base.quantity : 1)) || 1));
-  // A common tool is shared by every department; its department label is fixed and
-  // its cost is budgeted per department via `deptCosts` (user, 2026-08-21). The
-  // total monthly `cost` for a common tool is the sum of its per-department split.
+  // A common tool is shared by every department. It now carries a single total monthly
+  // `cost`; the per-department `deptCosts` split is DERIVED from the fixed COMMON_SPLIT
+  // (user, 2026-12-30), replacing the old hand-typed split. Any `deptCosts` sent by the
+  // client is ignored so the fixed shares are always authoritative.
   let department = b.department != null ? String(b.department) : base.department || 'General';
-  const deptCosts = common
-    ? (b.deptCosts != null ? cleanDeptCosts(b.deptCosts) : cleanDeptCosts(base.deptCosts))
-    : {};
   if (common) department = 'All departments';
   let cost;
   if (common) {
-    const sum = Object.values(deptCosts).reduce((s, x) => s + x, 0);
-    // Fall back to any explicit total only when no split was provided.
-    cost = sum > 0 ? sum : (b.cost != null ? compute.num(b.cost) : base.cost || 0);
+    // Prefer an explicit total; otherwise fall back to a legacy split's sum.
+    cost = b.cost != null ? compute.num(b.cost)
+      : base.cost != null ? compute.num(base.cost)
+      : Object.values(cleanDeptCosts(base.deptCosts)).reduce((s, x) => s + x, 0);
   } else {
     cost = b.cost != null ? compute.num(b.cost) : base.cost || 0;
   }
+  const deptCosts = common ? splitCommonCost(cost) : {};
   return {
     ...base,
     name: b.name != null ? String(b.name).trim() : base.name || '',

@@ -23,6 +23,22 @@ const gmActual = (n) => (Number(n) < 0) ? `<span style="color:var(--red)">${pct(
 const DEPT_LABELS = { 'Content Creation': 'Content', 'Web Dev': 'Web Development', 'SEO': 'SEO', 'Performance Mktg': 'Performance Marketing', 'SMM': 'Social Media', 'Guest Posting': 'Guest Posting' };
 const deptLabel = (w) => DEPT_LABELS[w] || w || '—';
 const internalProviders = () => (state.boot && state.boot.internalProviders) || ['Content Creation', 'Web Dev', 'SEO', 'Performance Mktg', 'SMM'];
+
+// Fixed cost split for common / shared tools (user, 2026-12-30). A shared tool's single
+// total monthly cost is apportioned across the delivery departments by these shares
+// (they sum to 100%). Mirrors COMMON_SPLIT on the server; the server stays authoritative.
+const COMMON_SPLIT = [
+  ['Content Creation', 0.33],
+  ['SEO', 0.33],
+  ['SMM', 0.14],
+  ['Web Dev', 0.10],
+  ['Performance Mktg', 0.05],
+  ['Guest Posting', 0.05],
+];
+const splitCommonCost = (total) => {
+  const t = Math.max(0, Number(total) || 0);
+  return COMMON_SPLIT.map(([dept, p]) => ({ dept, pct: p, amt: Math.round(t * p * 100) / 100 }));
+};
 // Label for one outsourcing line — internal shows the provider department, external the job type.
 const outLineText = (o) => (o && o.kind === 'internal') ? `Internal · ${deptLabel(o.provider)}` : ((o && o.jobType) || 'Others');
 
@@ -1424,21 +1440,56 @@ async function loadDashboard() {
 // with `?months=` so KPIs, monthly snapshot, plan-vs-actual, customers, resources,
 // tools and ranking all recompute for exactly those months. Only months that carry
 // data are ever offered, so stale/empty catalogue months never appear.
+// Month key "Mon-YY" → full year string, e.g. "Sep-26" → "2026".
+function monthYear(m) { const x = /-(\d{2})$/.exec(String(m || '')); return x ? '20' + x[1] : ''; }
 function setupDashMonths(months) {
   const box = $('#dashMonths');
   if (!box) return;
   // Drop any previously-selected month that no longer has data.
   state.dashMonths = (state.dashMonths || []).filter((m) => months.includes(m));
+
+  // ---- year filter (user, 2026-12-30): narrows which month chips are shown, so a
+  // whole year can be ticked at once. It only scopes the visible chips; the data
+  // reflects whatever months are ticked. ----
+  const years = [...new Set(months.map(monthYear).filter(Boolean))].sort();
+  const yearSel = $('#dashYear');
+  if (state.dashYear && !years.includes(state.dashYear)) state.dashYear = '';
+  if (yearSel) {
+    yearSel.innerHTML = `<option value="">All years</option>` +
+      years.map((y) => `<option value="${y}" ${state.dashYear === y ? 'selected' : ''}>${y}</option>`).join('');
+    yearSel.onchange = () => { state.dashYear = yearSel.value; setupDashMonths(months); };
+  }
+  const visible = state.dashYear ? months.filter((m) => monthYear(m) === state.dashYear) : months;
+
   const on = new Set(state.dashMonths);
-  box.innerHTML = months.length
-    ? months.map((m) => `<label class="mp-chip ${on.has(m) ? 'mp-on' : ''}"><input type="checkbox" value="${m}" ${on.has(m) ? 'checked' : ''}/> ${m}</label>`).join('')
-    : '<span class="muted small">No data yet.</span>';
+  box.innerHTML = visible.length
+    ? visible.map((m) => `<label class="mp-chip ${on.has(m) ? 'mp-on' : ''}"><input type="checkbox" value="${m}" ${on.has(m) ? 'checked' : ''}/> ${m}</label>`).join('')
+    : `<span class="muted small">${months.length ? 'No data for this year.' : 'No data yet.'}</span>`;
+  // Tick/untick one month — merge into the running selection so a chip hidden by the
+  // year filter keeps its state (never silently dropped).
   $$('#dashMonths input[type=checkbox]').forEach((cb) => (cb.onchange = () => {
-    state.dashMonths = $$('#dashMonths input:checked').map((c) => c.value);
+    const picked = new Set(state.dashMonths);
+    if (cb.checked) picked.add(cb.value); else picked.delete(cb.value);
+    state.dashMonths = [...picked];
     loadDashboard();
   }));
+
+  // "Tick all" ticks every visible month; clicking again (when all visible are on)
+  // unticks them (user, 2026-12-30). With a year picked it acts on that year only.
   const allBtn = $('#dashMonthsAll');
-  if (allBtn) allBtn.onclick = () => { if (!(state.dashMonths || []).length) return; state.dashMonths = []; loadDashboard(); };
+  const allVisibleOn = visible.length > 0 && visible.every((m) => on.has(m));
+  if (allBtn) {
+    allBtn.textContent = allVisibleOn ? '✕ Untick all' : '✓ Tick all';
+    allBtn.classList.toggle('active', allVisibleOn);
+    allBtn.disabled = !visible.length;
+    allBtn.onclick = () => {
+      const picked = new Set(state.dashMonths);
+      if (allVisibleOn) visible.forEach((m) => picked.delete(m));
+      else visible.forEach((m) => picked.add(m));
+      state.dashMonths = [...picked];
+      loadDashboard();
+    };
+  }
   const lbl = $('#dashMonthsLabel');
   if (lbl) lbl.textContent = state.dashMonths.length
     ? `${state.dashMonths.length} of ${months.length} months`
@@ -2203,6 +2254,28 @@ function commonSplitLabel(t) {
   const parts = Object.entries(dc).map(([d, amt]) => `${d}: ${inr(amtInr(amt, t.currency))}`);
   return parts.length ? 'Split — ' + parts.join(', ') : 'Common (no split set)';
 }
+// Compact per-department split shown under a common tool's cost (user, 2026-12-30).
+// Figures come from the stored deptCosts (which the server derives from the fixed
+// COMMON_SPLIT); percentages are shown alongside so the rule is visible at a glance.
+function commonSplitInline(t) {
+  const total = toolMonthlyInr(t);
+  if (total <= 0) return '';
+  const rows = splitCommonCost(amtInr(t.cost, t.currency)).filter((r) => r.amt > 0).map((r) =>
+    `<div class="cs-row"><span>${esc(deptLabel(r.dept))}</span><span>${inr(r.amt)} <em>${Math.round(r.pct * 100)}%</em></span></div>`).join('');
+  return `<div class="common-split">${rows}</div>`;
+}
+// Wire the Tools view filter controls once (status seg, department & sort selects).
+function wireToolFilters() {
+  const seg = $('#toolStatusFilter');
+  if (seg && !seg._wired) {
+    seg._wired = true;
+    $$('#toolStatusFilter button').forEach((b) => (b.onclick = () => { state.toolStatus = b.dataset.st || 'all'; renderTools(); }));
+  }
+  const dept = $('#toolDeptFilter');
+  if (dept && !dept._wired) { dept._wired = true; dept.onchange = () => { state.toolDept = dept.value; renderTools(); }; }
+  const sortSel = $('#toolSortSel');
+  if (sortSel && !sortSel._wired) { sortSel._wired = true; sortSel.onchange = () => { state.toolSort = sortSel.value; renderTools(); }; }
+}
 function monthsElapsed(startDate, endDate) {
   if (!startDate) return 0;
   const s = new Date(startDate + 'T00:00:00');
@@ -2234,11 +2307,52 @@ function renderTools() {
   // #7 — wire the search box (idempotent) and filter by name / description / department.
   const searchEl = $('#toolSearch');
   if (searchEl && !searchEl._wired) { searchEl._wired = true; searchEl.oninput = () => { state.toolQuery = searchEl.value; renderTools(); }; }
+
+  // ---- tool filters & sort (user, 2026-12-30) ----
+  // Status segmented control (All / Active / Switched off), a department picker and a
+  // cost sort. Switched-off tools always sink below active ones; the sort then orders
+  // each group. Controls are wired once and re-render on change.
+  wireToolFilters();
+  const status = state.toolStatus || 'all';
+  const sort = state.toolSort || 'default';
   const q = (state.toolQuery || '').trim().toLowerCase();
-  const tools = q ? all.filter((t) =>
-    String(t.name || '').toLowerCase().includes(q) ||
-    String(t.description || '').toLowerCase().includes(q) ||
-    String(t.common ? 'common all departments' : (t.department || '')).toLowerCase().includes(q)) : all;
+
+  // Department options reflect every department that actually owns a tool. A stale
+  // selection (its last tool removed) falls back to "All departments".
+  const deptNames = [...new Set(all.map((t) => (t.common ? 'All departments' : (t.department || 'General'))))].sort();
+  if (state.toolDept && !deptNames.includes(state.toolDept)) state.toolDept = '';
+  const deptF = state.toolDept || '';
+  const deptSelEl = $('#toolDeptFilter');
+  if (deptSelEl) {
+    const want = `<option value="">All departments</option>` +
+      deptNames.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
+    if (deptSelEl._opts !== want) { deptSelEl._opts = want; deptSelEl.innerHTML = want; }
+    deptSelEl.value = deptF;
+  }
+  $$('#toolStatusFilter button').forEach((b) => b.classList.toggle('active', (b.dataset.st || 'all') === status));
+  const sortSelEl = $('#toolSortSel'); if (sortSelEl) sortSelEl.value = sort;
+
+  let tools = all.filter((t) => {
+    const stopped = t.active === false;
+    if (status === 'active' && stopped) return false;
+    if (status === 'stopped' && !stopped) return false;
+    const dName = t.common ? 'All departments' : (t.department || 'General');
+    if (deptF && dName !== deptF) return false;
+    if (q && !(
+      String(t.name || '').toLowerCase().includes(q) ||
+      String(t.description || '').toLowerCase().includes(q) ||
+      String(t.common ? 'common all departments shared' : (t.department || '')).toLowerCase().includes(q))) return false;
+    return true;
+  });
+  // Active first, switched-off last; then the chosen cost order (stable otherwise).
+  tools = tools.map((t, i) => ({ t, i })).sort((a, b) => {
+    const sa = a.t.active === false ? 1 : 0, sb = b.t.active === false ? 1 : 0;
+    if (sa !== sb) return sa - sb;
+    if (sort === 'costDesc') return toolMonthlyInr(b.t) - toolMonthlyInr(a.t);
+    if (sort === 'costAsc') return toolMonthlyInr(a.t) - toolMonthlyInr(b.t);
+    return a.i - b.i;
+  }).map((x) => x.t);
+
   if (!all.length) {
     tbody.innerHTML = `<tbody><tr><td colspan="7" class="l muted">No tools yet.${canEdit ? ' Use “+ New tool”.' : ''}</td></tr></tbody>`;
     $('#toolsCumulative').innerHTML = '';
@@ -2246,14 +2360,17 @@ function renderTools() {
   }
   const head = ['Tool', 'Dept', 'Cost / mo', 'Started', 'Status', 'Spent to date', canEdit ? '' : ''];
   let html = '<thead><tr>' + head.map((h, i) => `<th class="${i < 2 ? 'l' : ''}">${h}</th>`).join('') + '</tr></thead><tbody>';
-  if (!tools.length) html += `<tr><td colspan="7" class="l muted">No tools match “${esc(state.toolQuery || '')}”.</td></tr>`;
+  if (!tools.length) html += `<tr><td colspan="7" class="l muted">No tools match the current filters.</td></tr>`;
   tools.forEach((t) => {
     const qty = t.common ? 1 : Math.max(1, Number(t.quantity) || 1);
     const unit = Number(t.cost) || 0;
     const unitTxt = !unit ? 'Free'
       : t.currency === 'INR' ? `${inrUsd(unit)}` : `<span class="inr-cell" title="≈ ${inr(unit * fxRate())}">$${unit.toLocaleString('en-US')}<span class="usd">≈ ${inr(unit * fxRate())}</span></span>`;
-    // With a quantity > 1, show "unit × N" and the resulting monthly total.
-    const costTxt = qty > 1
+    // With a quantity > 1, show "unit × N" and the resulting monthly total. A common
+    // tool shows its total plus the fixed per-department split underneath.
+    const costTxt = t.common
+      ? `${unitTxt}<span class="per">/mo</span>${commonSplitInline(t)}`
+      : qty > 1
       ? `${unitTxt} × ${qty}<div class="muted small">${inr(toolMonthlyInr(t))}/mo</div>`
       : `${unitTxt}<span class="per">/mo</span>`;
     const stopped = t.active === false;
@@ -2375,7 +2492,7 @@ function renderToolsCumulative(tools) {
     ${stat('Annualised', inr(monthlyActive * 12), '≈ ' + usd(monthlyActive * 12))}
     ${totalBudget > 0 ? stat('Monthly budget', inr(totalBudget), monthlyActive > totalBudget ? 'over by ' + inr(monthlyActive - totalBudget) : inr(totalBudget - monthlyActive) + ' left') : ''}
     ${deptRows ? `<h3 style="margin-top:16px">Monthly by department${totalBudget > 0 ? ' <span class="muted small">(spend / budget)</span>' : ''}</h3><div class="cum-list">${deptRows}</div>` : ''}
-    <p class="muted small" style="margin-top:12px">Spend to date = monthly cost × months since start (until stop date for stopped tools). Budgets are set by Super Admin under Assumptions.</p>`;
+    <p class="muted small" style="margin-top:12px">Spend to date = monthly cost × months since start (until stop date for stopped tools). Shared tools are split across departments by fixed shares (Content 33%, SEO 33%, SMM 14%, Web Dev 10%, Perf. Mktg 5%, Guest Posting 5%). Budgets are set by Super Admin under Assumptions.</p>`;
 }
 
 async function toggleToolActive(id) {
@@ -2404,10 +2521,8 @@ function editTool(id, copyFrom) {
   const deptChoices = canCommon ? [...wings, ALL] : [...wings];
   const deptOpts = [...new Set([curDept, ...deptChoices])]
     .map((d) => `<option value="${esc(d)}" ${d === curDept ? 'selected' : ''}>${esc(d)}</option>`).join('');
-  const splitDepts = [...new Set([...wings, ...Object.keys((t && t.deptCosts) || {})])];
-  const existingSplit = (t && t.deptCosts) || {};
-  const dcKey = (d) => 'tdc_' + d.replace(/[^a-z0-9]/gi, '_');
   const qty = t && !t.common ? Math.max(1, Number(t.quantity) || 1) : 1;
+  const initCost = t ? (Number(t.cost) || 0) : '';
   const body = el('div');
   body.innerHTML = `
     <label class="field"><span>Tool name</span><input id="t_name" value="${t ? esc(t.name) : ''}" placeholder="e.g. Ahrefs" /></label>
@@ -2421,9 +2536,9 @@ function editTool(id, copyFrom) {
         </select>
       </label>
     </div>
-    ${canCommon ? `<span class="muted small" style="display:block;margin:-6px 0 10px">Pick <b>All departments</b> for a shared tool whose cost is split per department.</span>` : ''}
+    ${canCommon ? `<span class="muted small" style="display:block;margin:-6px 0 10px">Pick <b>All departments</b> for a shared tool — its total cost is split automatically by the fixed department shares shown below.</span>` : ''}
     <div class="field-row" id="t_costRow">
-      <label class="field" id="t_costWrap"><span>Cost / month (per unit)</span><input id="t_cost" type="number" min="0" step="0.01" value="${t && !t.common ? (t.cost || 0) : ''}" placeholder="0" /></label>
+      <label class="field" id="t_costWrap"><span id="t_costLabel">Cost / month (per unit)</span><input id="t_cost" type="number" min="0" step="0.01" value="${initCost}" placeholder="0" /></label>
       <label class="field" id="t_qtyWrap"><span>Quantity</span><input id="t_qty" type="number" min="1" step="1" value="${qty}" /></label>
     </div>
     <div class="muted small" id="t_costTotal" style="margin:-6px 0 12px"></div>
@@ -2431,23 +2546,26 @@ function editTool(id, copyFrom) {
       <label class="field"><span>Start date</span><input id="t_start" type="date" value="${t ? (t.startDate || '') : ''}" /></label>
       <label class="field"><span>Stop date (optional)</span><input id="t_stop" type="date" value="${t ? (t.stopDate || '') : ''}" /></label>
     </div>
-    <div class="field" id="t_deptCostsWrap" style="display:none">
-      <span>Cost by department (per month) — this shared tool's total is the sum</span>
-      <div id="t_deptCosts" class="grid-form small">${splitDepts.map((d) => `<label>${esc(d)}<input id="${dcKey(d)}" data-dept="${esc(d)}" class="tdc-input" type="number" min="0" step="0.01" value="${existingSplit[d] || ''}" placeholder="0" /></label>`).join('')}</div>
-      <div class="muted small" style="margin-top:6px">Total: <b id="t_deptTotal">0</b> / mo</div>
+    <div class="field" id="t_splitWrap" style="display:none">
+      <span>Automatic split by department (fixed shares)</span>
+      <div id="t_splitPreview" class="split-preview"></div>
     </div>
     <label class="field"><span>Why is it needed?</span><textarea id="t_why" rows="2" placeholder="Reason / use case">${t ? esc(t.why) : ''}</textarea></label>`;
 
   const deptSel = () => $('#t_dept');
   const isCommon = () => deptSel().value === ALL;
   const curSym = () => ($('#t_cur').value === 'INR' ? '₹' : '$');
-  const recalcSplit = () => {
-    let total = 0;
-    $$('.tdc-input', body).forEach((i) => { total += Number(i.value) || 0; });
-    $('#t_deptTotal').textContent = curSym() + total.toLocaleString('en-US');
+  const fmtCur = (n) => curSym() + (Math.round(n * 100) / 100).toLocaleString('en-US');
+  // Live preview of the fixed per-department split for a shared tool (user, 2026-12-30).
+  const recalcSplitPreview = () => {
+    const box = $('#t_splitPreview');
+    if (!box) return;
+    const total = Number($('#t_cost').value) || 0;
+    box.innerHTML = splitCommonCost(total).map((r) =>
+      `<div class="sp-row"><span>${esc(deptLabel(r.dept))} <em>${Math.round(r.pct * 100)}%</em></span><b>${fmtCur(r.amt)}</b></div>`).join('')
+      + `<div class="sp-row sp-total"><span>Total / mo</span><b>${fmtCur(total)}</b></div>`;
   };
-  // Keep the monthly total visible even for a single-department tool (#16 — the total
-  // must not vanish when a tool has a quantity or is switched around).
+  // Keep the monthly total visible for a single-department tool with a quantity.
   const recalcUnitTotal = () => {
     const unit = Number($('#t_cost').value) || 0;
     const q = Math.max(1, Number($('#t_qty').value) || 1);
@@ -2458,10 +2576,11 @@ function editTool(id, copyFrom) {
   };
   const syncCommon = () => {
     const on = isCommon();
-    $('#t_costRow').style.display = on ? 'none' : '';
+    $('#t_qtyWrap').style.display = on ? 'none' : '';
+    $('#t_costLabel').textContent = on ? 'Total shared cost / month' : 'Cost / month (per unit)';
     $('#t_costTotal').style.display = on ? 'none' : '';
-    $('#t_deptCostsWrap').style.display = on ? '' : 'none';
-    if (on) recalcSplit(); else recalcUnitTotal();
+    $('#t_splitWrap').style.display = on ? '' : 'none';
+    if (on) recalcSplitPreview(); else recalcUnitTotal();
   };
 
   openModal(id ? 'Edit tool' : (copyFrom ? 'Duplicate tool' : 'New tool'), body, async () => {
@@ -2476,15 +2595,13 @@ function editTool(id, copyFrom) {
       why: $('#t_why').value,
       startDate: $('#t_start').value,
       stopDate: $('#t_stop').value,
+      cost: Number($('#t_cost').value) || 0,
     };
     if (common) {
-      const deptCosts = {};
-      $$('.tdc-input', body).forEach((i) => { const v = Number(i.value) || 0; if (v > 0) deptCosts[i.dataset.dept] = v; });
-      payload.deptCosts = deptCosts;
       payload.department = ALL;
       payload.quantity = 1;
+      // deptCosts are derived server-side from the fixed COMMON_SPLIT — no manual map.
     } else {
-      payload.cost = Number($('#t_cost').value) || 0;
       payload.department = deptSel().value;
       payload.quantity = Math.max(1, Number($('#t_qty').value) || 1);
     }
@@ -2496,10 +2613,9 @@ function editTool(id, copyFrom) {
     return true;
   });
   deptSel().onchange = syncCommon;
-  $$('.tdc-input', body).forEach((i) => (i.oninput = recalcSplit));
-  const costInp = $('#t_cost'); if (costInp) costInp.oninput = recalcUnitTotal;
+  const costInp = $('#t_cost'); if (costInp) costInp.oninput = () => { recalcUnitTotal(); recalcSplitPreview(); };
   const qtyInp = $('#t_qty'); if (qtyInp) qtyInp.oninput = recalcUnitTotal;
-  $('#t_cur').addEventListener('change', () => { recalcSplit(); recalcUnitTotal(); });
+  $('#t_cur').addEventListener('change', () => { recalcUnitTotal(); recalcSplitPreview(); });
   syncCommon();
 }
 
